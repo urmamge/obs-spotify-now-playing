@@ -11,6 +11,20 @@ Song info and album art come from Windows' media controls (the same data as the 
 3. Extract the zip into `C:\ProgramData\obs-studio\plugins\` so you end up with `C:\ProgramData\obs-studio\plugins\obs-spotify-now-playing\bin\64bit\obs-spotify-now-playing.dll`.
 4. Start OBS and add a **Spotify Now Playing** source.
 
+### Linux (branch `linux-support`, not tested in OBS yet)
+
+```sh
+sudo pacman -S --needed obs-studio cmake ninja qt6-base simde curl jq
+scripts/install-linux.sh   # → ~/.config/obs-studio/plugins/obs-spotify-now-playing/
+```
+
+Works with the Spotify desktop app (native, `spotify-launcher` or Flatpak): song, artist,
+playing/paused and the album art come from Spotify's MPRIS interface on D-Bus instead of
+Windows media sessions, and the bar is drawn with Qt instead of GDI+. Font defaults are
+`Noto Sans SemiBold` (Segoe UI isn't on Linux); a weight word at the end of a font name
+(SemiBold, Bold, Medium, Light...) picks the weight. CI also builds it in an Arch container
+(`linux-build` job).
+
 ## Settings
 
 | Setting | Default | Notes |

@@ -34,13 +34,21 @@ if(ENABLE_QT)
   )
 endif()
 
-if(NOT WIN32)
-  message(FATAL_ERROR "${_name} only supports Windows (it reads Windows media session data).")
+if(WIN32)
+  # Windows media sessions (WinRT) + GDI+
+  target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/plugin-main.c src/now-playing.cpp)
+  target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE windowsapp gdiplus shcore)
+  set_target_properties(${CMAKE_PROJECT_NAME} PROPERTIES CXX_STANDARD 20)
+  target_compile_options(${CMAKE_PROJECT_NAME} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/Zc:char8_t- /bigobj>)
+elseif(UNIX AND NOT APPLE)
+  # Spotify's MPRIS interface on D-Bus + QPainter (OBS itself ships Qt 6), art via libcurl
+  find_package(Qt6 REQUIRED COMPONENTS Core Gui DBus)
+  find_package(CURL REQUIRED)
+  target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/plugin-main.c src/now-playing-linux.cpp)
+  target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE Qt6::Core Qt6::Gui Qt6::DBus CURL::libcurl)
+  set_target_properties(${CMAKE_PROJECT_NAME} PROPERTIES CXX_STANDARD 20)
+else()
+  message(FATAL_ERROR "${_name} supports Windows and Linux only.")
 endif()
-
-target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/plugin-main.c src/now-playing.cpp)
-target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE windowsapp gdiplus shcore)
-set_target_properties(${CMAKE_PROJECT_NAME} PROPERTIES CXX_STANDARD 20)
-target_compile_options(${CMAKE_PROJECT_NAME} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/Zc:char8_t- /bigobj>)
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})
