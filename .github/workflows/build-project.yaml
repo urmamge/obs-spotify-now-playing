@@ -117,3 +117,26 @@ jobs:
         with:
           name: ${{ steps.setup.outputs.pluginName }}-${{ steps.setup.outputs.pluginVersion }}-windows-x64-${{ needs.check-event.outputs.commitHash }}
           path: ${{ github.workspace }}/release/${{ steps.setup.outputs.pluginName }}-${{ steps.setup.outputs.pluginVersion }}-windows-x64*.*
+
+  linux-build:
+    name: Build for Linux (Arch) 🐧
+    runs-on: ubuntu-24.04
+    needs: check-event
+    container: archlinux:latest
+    steps:
+      - name: Install Dependencies 🔧
+        run: pacman -Syu --noconfirm --needed obs-studio qt6-base simde cmake ninja curl jq gcc pkgconf git
+
+      - uses: actions/checkout@v4
+
+      - name: Build Plugin 🧱
+        run: |
+          cmake -S . -B build_linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build_linux
+          cmake --install build_linux --prefix "$PWD/release/linux"
+
+      - name: Upload Artifacts 📡
+        uses: actions/upload-artifact@v4
+        with:
+          name: obs-spotify-now-playing-linux-x86_64-${{ needs.check-event.outputs.commitHash }}
+          path: release/linux
