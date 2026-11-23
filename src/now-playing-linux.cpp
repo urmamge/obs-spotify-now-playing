@@ -295,6 +295,7 @@ struct now_playing_source {
 	uint32_t title_color = 0, artist_color = 0, bg_color = 0;
 	int bg_radius = 0, art_radius = 4;
 	bool hide_paused = false, hide_closed = true;
+	int opacity = 100;
 
 	uint64_t seen_version = 0;
 	bool dirty = true;
@@ -421,6 +422,13 @@ static void compose(now_playing_source *s, const now_playing &np)
 	for (uint32_t y = 0; y < cy; y++)
 		memcpy(s->pixels.data() + (size_t)y * cx * 4, img.constScanLine((int)y), (size_t)cx * 4);
 
+	/* whole-overlay opacity: the frame is premultiplied, so scale every channel */
+	if (s->opacity < 100) {
+		const uint32_t k = (uint32_t)std::clamp(s->opacity, 0, 100) * 255 / 100;
+		for (uint8_t &b : s->pixels)
+			b = (uint8_t)((b * k + 127) / 255);
+	}
+
 	s->cx = cx;
 	s->cy = cy;
 	s->upload = true;
@@ -448,6 +456,7 @@ static void np_update(void *data, obs_data_t *settings)
 	s->art_radius = (int)obs_data_get_int(settings, "art_radius");
 	s->hide_paused = obs_data_get_bool(settings, "hide_paused");
 	s->hide_closed = obs_data_get_bool(settings, "hide_closed");
+	s->opacity = (int)obs_data_get_int(settings, "opacity");
 	s->dirty = true;
 }
 
@@ -486,6 +495,7 @@ static void np_defaults(obs_data_t *settings)
 	obs_data_set_default_int(settings, "art_radius", 4);
 	obs_data_set_default_bool(settings, "hide_paused", false);
 	obs_data_set_default_bool(settings, "hide_closed", true);
+	obs_data_set_default_int(settings, "opacity", 100);
 }
 
 static obs_properties_t *np_properties(void *)
@@ -493,6 +503,8 @@ static obs_properties_t *np_properties(void *)
 	obs_properties_t *p = obs_properties_create();
 	obs_properties_add_int_slider(p, "width", obs_module_text("Width"), 200, 1200, 1);
 	obs_properties_add_float_slider(p, "scale", obs_module_text("Scale"), 0.25, 6.0, 0.01);
+	obs_property_t *op = obs_properties_add_int_slider(p, "opacity", obs_module_text("Opacity"), 0, 100, 1);
+	obs_property_int_set_suffix(op, "%");
 	obs_properties_add_text(p, "title_font", obs_module_text("TitleFont"), OBS_TEXT_DEFAULT);
 	obs_properties_add_float(p, "title_size", obs_module_text("TitleSize"), 6.0, 72.0, 0.5);
 	obs_properties_add_color(p, "title_color", obs_module_text("TitleColor"));
