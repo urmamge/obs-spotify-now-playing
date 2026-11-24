@@ -9,7 +9,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 name=$(jq -r .name buildspec.json 2>/dev/null || echo obs-spotify-now-playing)
 
-cmake -S . -B build_linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+# Ninja for a fresh build dir; an existing one keeps the generator it was made with
+# (CMake refuses to switch generators in place).
+gen=()
+[[ -f build_linux/CMakeCache.txt ]] || gen=(-G Ninja)
+cmake -S . -B build_linux "${gen[@]}" -DCMAKE_BUILD_TYPE=Release
 cmake --build build_linux
 stage=$(mktemp -d)
 cmake --install build_linux --prefix "$stage"

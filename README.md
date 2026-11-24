@@ -25,6 +25,12 @@ Windows media sessions, and the bar is drawn with Qt instead of GDI+. Font defau
 (SemiBold, Bold, Medium, Light...) picks the weight. CI also builds it in an Arch container
 (`linux-build` job).
 
+The Spotify web player running in its own Chromium/Helium window (`--app=https://open.spotify.com/`)
+is picked up too. SoundCloud played in mpv shows in the same bar with an orange "SoundCloud"
+label on the artist line (needs `mpv-mpris`; the cover art comes from SoundCloud's oEmbed).
+Whichever player started playing most recently is shown; with both paused, the last one stays
+(and is hidden if "Hide when paused" is on).
+
 ## Settings
 
 | Setting | Default | Notes |

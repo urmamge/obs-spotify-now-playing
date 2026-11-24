@@ -32,6 +32,9 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <thread>
 #include <vector>
 
+#include <QtCore/QFile>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QString>
 #include <QtCore/QStringList>
 #include <QtCore/QUrl>
@@ -72,6 +75,7 @@ constexpr float right_pad = 15.0f;
 struct now_playing {
 	bool active = false;
 	bool playing = false;
+	bool soundcloud = false; /* SoundCloud in mpv rather than Spotify */
 	QString title;
 	QString artist;
 	QImage art; /* premultiplied ARGB32 */
@@ -84,6 +88,28 @@ static size_t curl_write(char *ptr, size_t size, size_t n, void *userdata)
 	return size * n;
 }
 
+static std::vector<char> http_get(const QString &url)
+{
+	std::vector<char> body;
+	CURL *curl = curl_easy_init();
+	if (!curl)
+		return body;
+	QByteArray u = url.toUtf8();
+	curl_easy_setopt(curl, CURLOPT_URL, u.constData());
+	curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+	curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
+	curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+	curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write);
+	curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
+	CURLcode rc = curl_easy_perform(curl);
+	long status = 0;
+	curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+	curl_easy_cleanup(curl);
+	if (rc != CURLE_OK || status >= 400)
+		body.clear();
+	return body;
+}
+
 static QImage load_art(const QString &url_in)
 {
 	QString url = url_in;
@@ -94,20 +120,8 @@ static QImage load_art(const QString &url_in)
 	if (url.startsWith(QStringLiteral("file://"))) {
 		img.load(QUrl::fromPercentEncoding(url.mid(7).toUtf8()));
 	} else if (url.startsWith(QStringLiteral("http"))) {
-		CURL *curl = curl_easy_init();
-		if (!curl)
-			return {};
-		std::vector<char> body;
-		QByteArray u = url.toUtf8();
-		curl_easy_setopt(curl, CURLOPT_URL, u.constData());
-		curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-		curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
-		curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-		curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write);
-		curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
-		CURLcode rc = curl_easy_perform(curl);
-		curl_easy_cleanup(curl);
-		if (rc == CURLE_OK && !body.empty())
+		std::vector<char> body = http_get(url);
+		if (!body.empty())
 			img.loadFromData(reinterpret_cast<const uchar *>(body.data()), (int)body.size());
 	}
 	if (img.isNull())
@@ -136,6 +150,59 @@ static QStringList to_strings(const QVariant &v)
 	if (v.typeId() == QMetaType::QString)
 		return {v.toString()};
 	return v.toStringList();
+}
+
+/* SoundCloud's oEmbed endpoint gives the cover art (mpv knows nothing about it) and a cleaner
+ * title/uploader than yt-dlp's. Its title reads "<track> by <uploader>". */
+struct soundcloud_info {
+	QString title, artist, art_url;
+};
+
+static soundcloud_info soundcloud_lookup(const QString &track_url)
+{
+	soundcloud_info info;
+	QString q = QStringLiteral("https://soundcloud.com/oembed?format=json&url=") +
+		    QString::fromUtf8(QUrl::toPercentEncoding(track_url));
+	std::vector<char> body = http_get(q);
+	if (body.empty())
+		return info;
+	QJsonObject o = QJsonDocument::fromJson(QByteArray(body.data(), (qsizetype)body.size())).object();
+	info.artist = o.value(QStringLiteral("author_name")).toString();
+	info.title = o.value(QStringLiteral("title")).toString();
+	QString suffix = QStringLiteral(" by ") + info.artist;
+	if (!info.artist.isEmpty() && info.title.endsWith(suffix))
+		info.title.chop(suffix.size());
+	info.art_url = o.value(QStringLiteral("thumbnail_url")).toString();
+	return info;
+}
+
+enum class player_kind { none, spotify, soundcloud };
+
+/* Which kind of player an MPRIS name is: native Spotify, the Spotify web app in its own Helium
+ * profile (spotify-web), or mpv (mpv-mpris). Chromium-based browsers register
+ * org.mpris.MediaPlayer2.chromium.instance<pid>, so the pid's command line tells them apart. */
+static player_kind classify(const QString &name)
+{
+	static const QString prefix = QStringLiteral("org.mpris.MediaPlayer2.");
+	if (!name.startsWith(prefix))
+		return player_kind::none;
+	const QString rest = name.mid(prefix.size());
+	if (rest.startsWith(QStringLiteral("spotify")))
+		return player_kind::spotify;
+	if (rest == QStringLiteral("mpv") || rest.startsWith(QStringLiteral("mpv.")))
+		return player_kind::soundcloud; /* only counted while it plays a SoundCloud URL */
+	const QString inst = QStringLiteral(".instance");
+	int at = rest.indexOf(inst);
+	if (at > 0) {
+		QString pid = rest.mid(at + inst.size());
+		QFile f(QStringLiteral("/proc/") + pid + QStringLiteral("/cmdline"));
+		if (f.open(QIODevice::ReadOnly)) {
+			QByteArray cmd = f.readAll();
+			if (cmd.contains("open.spotify.com") || cmd.contains("spotify-helium"))
+				return player_kind::spotify;
+		}
+	}
+	return player_kind::none;
 }
 
 class media_watcher {
@@ -208,65 +275,125 @@ private:
 		if (!art_updated)
 			np.art = state.art;
 		bool changed = (art_updated && np.art != state.art) || np.active != state.active ||
-			       np.playing != state.playing || np.title != state.title || np.artist != state.artist;
+			       np.playing != state.playing || np.soundcloud != state.soundcloud || np.title != state.title || np.artist != state.artist;
 		state = std::move(np);
 		if (changed)
 			ver++;
 	}
 
+	/* poll-thread state */
+	QString last_track, last_art_url;
+	QString current;                /* MPRIS name shown last */
+	QStringList playing_order;      /* names that are playing, oldest first */
+	QString sc_url;                 /* SoundCloud URL the oEmbed lookup below is for */
+	soundcloud_info sc_info;
+
 	void run()
 	{
-		QString last_track, last_art_url;
 		for (;;) {
-			poll(last_track, last_art_url);
+			poll();
 			std::unique_lock<std::mutex> lock(wait_mutex);
 			if (wake.wait_for(lock, std::chrono::milliseconds(500), [this] { return stopping; }))
 				break;
 		}
 	}
 
-	void poll(QString &last_track, QString &last_art_url)
+	struct candidate {
+		QString name;
+		player_kind kind;
+		bool playing;
+		QVariantMap md;
+	};
+
+	void poll()
 	{
 		QDBusConnection bus = QDBusConnection::sessionBus();
-		now_playing np;
-		QString service;
+		std::vector<candidate> found;
 		if (bus.isConnected() && bus.interface()) {
-			/* Spotify (native, spotify-launcher or Flatpak) registers org.mpris.MediaPlayer2.spotify,
-			 * sometimes with an instance suffix. */
 			const QStringList names = bus.interface()->registeredServiceNames().value();
 			for (const QString &n : names) {
-				if (n.startsWith(QStringLiteral("org.mpris.MediaPlayer2.spotify"))) {
-					service = n;
-					break;
-				}
+				player_kind kind = classify(n);
+				if (kind == player_kind::none)
+					continue;
+				QDBusInterface props(n, QStringLiteral("/org/mpris/MediaPlayer2"),
+						     QStringLiteral("org.freedesktop.DBus.Properties"), bus);
+				props.setTimeout(1000);
+				QDBusReply<QVariantMap> reply = props.call(
+					QStringLiteral("GetAll"), QStringLiteral("org.mpris.MediaPlayer2.Player"));
+				if (!reply.isValid())
+					continue;
+				const QVariantMap all = reply.value();
+				candidate c{n, kind,
+					    all.value(QStringLiteral("PlaybackStatus")).toString() ==
+						    QStringLiteral("Playing"),
+					    to_map(all.value(QStringLiteral("Metadata")))};
+				if (kind == player_kind::soundcloud &&
+				    !c.md.value(QStringLiteral("xesam:url")).toString().contains(QStringLiteral("soundcloud.com")))
+					continue; /* mpv playing something else */
+				found.push_back(std::move(c));
 			}
 		}
-		if (service.isEmpty()) {
+
+		/* Whichever player started playing most recently wins; with nothing playing, keep
+		 * showing the last one (paused), else prefer Spotify. */
+		QStringList still;
+		for (const QString &n : playing_order)
+			for (const candidate &c : found)
+				if (c.name == n && c.playing)
+					still.append(n);
+		for (const candidate &c : found)
+			if (c.playing && !still.contains(c.name))
+				still.append(c.name);
+		playing_order = still;
+
+		const candidate *pick = nullptr;
+		auto by_name = [&](const QString &n) -> const candidate * {
+			for (const candidate &c : found)
+				if (c.name == n)
+					return &c;
+			return nullptr;
+		};
+		if (!playing_order.isEmpty())
+			pick = by_name(playing_order.last());
+		if (!pick)
+			pick = by_name(current);
+		for (const candidate &c : found)
+			if (!pick && c.kind == player_kind::spotify)
+				pick = &c;
+		if (!pick && !found.empty())
+			pick = &found.front();
+
+		now_playing np;
+		if (!pick) {
+			current.clear();
 			last_track.clear();
 			last_art_url.clear();
 			publish(std::move(np), true);
 			return;
 		}
-
-		QDBusInterface props(service, QStringLiteral("/org/mpris/MediaPlayer2"),
-				     QStringLiteral("org.freedesktop.DBus.Properties"), bus);
-		props.setTimeout(1000);
-		QDBusReply<QVariantMap> reply =
-			props.call(QStringLiteral("GetAll"), QStringLiteral("org.mpris.MediaPlayer2.Player"));
-		if (!reply.isValid()) {
-			publish(std::move(np), true);
-			return;
-		}
-		const QVariantMap all = reply.value();
+		current = pick->name;
 		np.active = true;
-		np.playing = all.value(QStringLiteral("PlaybackStatus")).toString() == QStringLiteral("Playing");
+		np.playing = pick->playing;
+		np.soundcloud = pick->kind == player_kind::soundcloud;
+		np.title = pick->md.value(QStringLiteral("xesam:title")).toString();
+		np.artist = to_strings(pick->md.value(QStringLiteral("xesam:artist"))).join(QStringLiteral(", "));
+		QString art_url = pick->md.value(QStringLiteral("mpris:artUrl")).toString();
 
-		const QVariantMap md = to_map(all.value(QStringLiteral("Metadata")));
-		np.title = md.value(QStringLiteral("xesam:title")).toString();
-		np.artist = to_strings(md.value(QStringLiteral("xesam:artist"))).join(QStringLiteral(", "));
-		const QString art_url = md.value(QStringLiteral("mpris:artUrl")).toString();
+		if (np.soundcloud) {
+			const QString url = pick->md.value(QStringLiteral("xesam:url")).toString();
+			if (url != sc_url) {
+				sc_url = url;
+				sc_info = soundcloud_lookup(url);
+			}
+			if (!sc_info.title.isEmpty())
+				np.title = sc_info.title;
+			if (!sc_info.artist.isEmpty())
+				np.artist = sc_info.artist;
+			if (!sc_info.art_url.isEmpty())
+				art_url = sc_info.art_url;
+		}
 
-		QString track = np.title + QChar(0x1f) + np.artist;
+		QString track = pick->name + QChar(0x1f) + np.title + QChar(0x1f) + np.artist;
 		bool art_updated = false;
 		/* Unlike Windows thumbnails, the art URL changes along with the track, so fetch
 		 * whenever it changes. */
@@ -412,8 +539,19 @@ static void compose(now_playing_source *s, const now_playing &np)
 			QString artist = np.active ? np.artist : QStringLiteral("Not running");
 			draw_text(p, title, s->title_font, s->title_size, s->title_color, layout::text_x,
 				  layout::title_y, text_w);
+			float artist_w = text_w;
+			if (np.active && np.soundcloud) {
+				/* "SoundCloud" in its orange, right-aligned on the artist line */
+				const QString label = QStringLiteral("SoundCloud");
+				QFont lf = make_font(s->artist_font, s->artist_size);
+				const float lw = (float)QFontMetricsF(lf).horizontalAdvance(label);
+				const float lx = layout::text_x + text_w - lw;
+				draw_text(p, label, s->artist_font, s->artist_size, 0xFF0055FF, lx, layout::artist_y,
+					  lw + 1.0f);
+				artist_w = std::max(0.0f, text_w - lw - 10.0f);
+			}
 			draw_text(p, artist, s->artist_font, s->artist_size, s->artist_color, layout::text_x,
-				  layout::artist_y, text_w);
+				  layout::artist_y, artist_w);
 		}
 	}
 
