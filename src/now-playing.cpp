@@ -437,21 +437,28 @@ static const char *np_get_name(void *)
 	return obs_module_text("SpotifyNowPlaying");
 }
 
+/* Keeps to the same limits as the properties window. Someone else's scene collection can have any
+ * number in it, and OBS crashes if this has to draw a picture that's far too big. */
+static float limited(obs_data_t *settings, const char *name, double min, double max)
+{
+	return (float)std::clamp(obs_data_get_double(settings, name), min, max);
+}
+
 static void np_update(void *data, obs_data_t *settings)
 {
 	auto s = static_cast<now_playing_source *>(data);
 	std::lock_guard<std::mutex> lock(s->mutex);
-	s->width = (int)obs_data_get_int(settings, "width");
-	s->scale = (float)obs_data_get_double(settings, "scale");
+	s->width = (int)limited(settings, "width", 200, 1200);
+	s->scale = limited(settings, "scale", 0.25, 6.0);
 	s->title_font = to_wide(obs_data_get_string(settings, "title_font"));
-	s->title_size = (float)obs_data_get_double(settings, "title_size");
+	s->title_size = limited(settings, "title_size", 6.0, 72.0);
 	s->title_color = (uint32_t)obs_data_get_int(settings, "title_color");
 	s->artist_font = to_wide(obs_data_get_string(settings, "artist_font"));
-	s->artist_size = (float)obs_data_get_double(settings, "artist_size");
+	s->artist_size = limited(settings, "artist_size", 6.0, 72.0);
 	s->artist_color = (uint32_t)obs_data_get_int(settings, "artist_color");
 	s->bg_color = (uint32_t)obs_data_get_int(settings, "bg_color");
-	s->bg_radius = (int)obs_data_get_int(settings, "bg_radius");
-	s->art_radius = (int)obs_data_get_int(settings, "art_radius");
+	s->bg_radius = (int)limited(settings, "bg_radius", 0, 42);
+	s->art_radius = (int)limited(settings, "art_radius", 0, 28);
 	s->hide_paused = obs_data_get_bool(settings, "hide_paused");
 	s->hide_closed = obs_data_get_bool(settings, "hide_closed");
 	s->opacity = (int)obs_data_get_int(settings, "opacity");
