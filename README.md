@@ -1,17 +1,17 @@
 # Spotify Now Playing for OBS
 
-An OBS Studio source (Windows only) that shows the song currently playing in Spotify, styled after the now-playing corner of the Spotify desktop player bar: rounded album art, the title in white and the artist in grey on a black background.
+An OBS Studio source for Windows and Linux that shows the song currently playing in Spotify, styled after the now-playing corner of the Spotify desktop player bar: rounded album art, the title in white and the artist in grey on a black background.
 
 Song info and album art come from Windows' media controls (the same data as the volume flyout), so there's no Spotify login or API key.
 
 ## Install
 
-1. Download the `windows-x64` zip from the latest build on the **Actions** tab (or a release).
+1. Download the `windows-x64` zip from the [latest release](https://github.com/urmamge/obs-spotify-now-playing/releases/latest).
 2. Close OBS.
 3. Extract the zip into `C:\ProgramData\obs-studio\plugins\` so you end up with `C:\ProgramData\obs-studio\plugins\obs-spotify-now-playing\bin\64bit\obs-spotify-now-playing.dll`.
 4. Start OBS and add a **Spotify Now Playing** source.
 
-### Linux (branch `linux-support`, not tested in OBS yet)
+### Linux
 
 ```sh
 sudo pacman -S --needed obs-studio cmake ninja qt6-base simde curl jq
@@ -41,7 +41,7 @@ Windows media sessions, and the bar is drawn with Qt instead of GDI+. Font defau
 
 ## Building
 
-GitHub Actions builds the plugin on every push to `main` (see `.github/workflows`). To build locally you need Visual Studio 2022 with the C++ workload and CMake 3.28+:
+GitHub Actions builds the plugin on every push to `master` (see `.github/workflows`). To build locally you need Visual Studio 2022 with the C++ workload and CMake 3.28+:
 
 ```powershell
 cmake --preset windows-x64
