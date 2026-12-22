@@ -38,7 +38,7 @@
     },
     "name": "obs-spotify-now-playing",
     "displayName": "Spotify Now Playing",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "author": "urmamge",
     "website": "https://github.com/urmamge/obs-spotify-now-playing",
     "email": "urmamge@users.noreply.github.com"
